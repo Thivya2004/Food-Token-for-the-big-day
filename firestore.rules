@@ -1,0 +1,161 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared primitive validators
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPhone(phone) {
+      return phone is string && phone.size() == 10 && phone.matches('^[0-9]{10}$');
+    }
+
+    function isValidMeal(meal) {
+      return meal is string && (meal == 'veg' || meal == 'non-veg');
+    }
+
+    function isValidMethod(method) {
+      return method is string && (method == 'camera' || method == 'photo' || method == 'manual');
+    }
+
+    // Validation blueprint: FoodToken
+    function isValidFoodToken(data, phoneId) {
+      return data.keys().hasAll(['id', 'name', 'phone', 'meal', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'phone', 'meal', 'status', 'createdAt', 'scannedAt', 'scannedMessage', 'scannedMethod'])
+        && isValidId(data.id)
+        && data.id.size() >= 4 && data.id.size() <= 32
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidPhone(data.phone)
+        && data.phone == phoneId
+        && isValidMeal(data.meal)
+        && data.status is string && (data.status == 'active' || data.status == 'expired')
+        && data.createdAt is timestamp
+        && (!('scannedAt' in data) || data.scannedAt is timestamp)
+        && (!('scannedMessage' in data) || (data.scannedMessage is string && data.scannedMessage.size() >= 1 && data.scannedMessage.size() <= 200))
+        && (!('scannedMethod' in data) || isValidMethod(data.scannedMethod));
+    }
+
+    // Validation blueprint: AllowedParticipant
+    function isValidParticipant(data, phoneId) {
+      return data.keys().hasAll(['id', 'name', 'phone', 'addedAt'])
+        && data.keys().hasOnly(['id', 'name', 'phone', 'addedAt'])
+        && isValidId(data.id)
+        && data.id.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidPhone(data.phone)
+        && data.phone == phoneId
+        && data.addedAt is timestamp;
+    }
+
+    // Validation blueprint: BlockedScan
+    function isValidBlockedScan(data, scanId) {
+      return data.keys().hasAll(['id', 'name', 'phone', 'reason', 'attemptedAt'])
+        && data.keys().hasOnly(['id', 'name', 'phone', 'reason', 'meal', 'attemptedAt', 'originalServedAt'])
+        && isValidId(data.id)
+        && data.id == scanId
+        && data.id.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 20
+        && data.reason is string && (data.reason == 'repeat' || data.reason == 'unlisted' || data.reason == 'invalid')
+        && (!('meal' in data) || isValidMeal(data.meal))
+        && data.attemptedAt is timestamp
+        && (!('originalServedAt' in data) || (data.originalServedAt is string && data.originalServedAt.size() <= 64));
+    }
+
+    // Validation blueprint: EventSettings
+    function isValidEventSettings(data) {
+      return data.keys().hasAll(['successMessage', 'pin', 'updatedAt'])
+        && data.keys().hasOnly(['successMessage', 'pin', 'updatedAt'])
+        && data.successMessage is string && data.successMessage.size() >= 1 && data.successMessage.size() <= 200
+        && data.pin is string && data.pin.size() >= 4 && data.pin.size() <= 6 && data.pin.matches('^[0-9]{4,6}$')
+        && data.updatedAt is timestamp;
+    }
+
+    // 1. tokens/{phone}: Strictly one token per 10-digit phone number; expires permanently on scan.
+    match /tokens/{phone} {
+      allow get: if isValidPhone(phone);
+      allow list: if isValidPhone(resource.data.phone);
+
+      allow create: if isValidPhone(phone)
+        && isValidFoodToken(incoming(), phone)
+        && incoming().status == 'active'
+        && incoming().keys().hasOnly(['id', 'name', 'phone', 'meal', 'status', 'createdAt'])
+        && incoming().createdAt == request.time;
+
+      // Action: Expire token on scan (terminal transition from active -> expired only)
+      allow update: if isValidPhone(phone)
+        && isValidFoodToken(incoming(), phone)
+        && existing().status == 'active'
+        && incoming().status == 'expired'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'scannedAt', 'scannedMessage', 'scannedMethod'])
+        && incoming().id == existing().id
+        && incoming().name == existing().name
+        && incoming().phone == existing().phone
+        && incoming().meal == existing().meal
+        && incoming().createdAt == existing().createdAt
+        && incoming().scannedAt == request.time
+        && ('scannedMessage' in incoming())
+        && ('scannedMethod' in incoming());
+
+      // Never allow deleting a token (prevents bypassing one-token-per-person)
+      allow delete: if false;
+    }
+
+    // 2. participants/{phone}: Allowed graduating students managed by staff
+    match /participants/{phone} {
+      allow get: if isValidPhone(phone);
+      allow list: if isValidPhone(resource.data.phone);
+
+      allow create: if isValidPhone(phone)
+        && isValidParticipant(incoming(), phone)
+        && incoming().addedAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidPhone(phone);
+    }
+
+    // 3. blockedScans/{scanId}: Repeat scans blocked, unlisted attempts, invalid QR codes
+    match /blockedScans/{scanId} {
+      allow get: if isValidId(scanId);
+      allow list: if resource.data.reason in ['repeat', 'unlisted', 'invalid'];
+
+      allow create: if isValidId(scanId)
+        && isValidBlockedScan(incoming(), scanId)
+        && incoming().attemptedAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(scanId);
+    }
+
+    // 4. settings/event: Shared greeting message & staff counter PIN
+    match /settings/{settingId} {
+      allow get: if settingId == 'event';
+      allow list: if false;
+
+      allow create: if settingId == 'event'
+        && isValidEventSettings(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow update: if settingId == 'event'
+        && isValidEventSettings(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['successMessage', 'pin', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+  }
+}

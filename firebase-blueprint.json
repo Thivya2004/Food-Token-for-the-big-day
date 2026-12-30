@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "FoodToken": {
+      "title": "FoodToken",
+      "description": "A single-use graduation day food token keyed by the student's 10-digit phone number. One token per person; transitions once from active to expired when scanned by staff.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Short ticket identifier (e.g. MB-A1B2C3)",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Student full name",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "description": "Normalized 10-digit phone number matching document ID",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{10}$"
+        },
+        "meal": {
+          "type": "string",
+          "description": "Meal preference",
+          "enum": ["veg", "non-veg"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Token lifecycle state; transitions once from active to expired",
+          "enum": ["active", "expired"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when token was created"
+        },
+        "scannedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when staff scanned and expired the token"
+        },
+        "scannedMessage": {
+          "type": "string",
+          "description": "Greeting message sent to the student's QR page when scanned",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "scannedMethod": {
+          "type": "string",
+          "description": "How staff scanned the token",
+          "enum": ["camera", "photo", "manual"]
+        }
+      },
+      "required": ["id", "name", "phone", "meal", "status", "createdAt"]
+    },
+    "AllowedParticipant": {
+      "title": "AllowedParticipant",
+      "description": "A registered graduating student allowed to receive a meal, keyed by 10-digit phone number.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identifier matching the phone or short key",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Participant full name",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "description": "Normalized 10-digit phone number matching document ID",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{10}$"
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when staff added the participant"
+        }
+      },
+      "required": ["id", "name", "phone", "addedAt"]
+    },
+    "BlockedScan": {
+      "title": "BlockedScan",
+      "description": "Audit log entry for a blocked repeat scan, unlisted phone attempt, or invalid QR code.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique blocked scan record ID",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name from token or participant list",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "description": "Phone number or dash for invalid QR codes",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the scan was blocked",
+          "enum": ["repeat", "unlisted", "invalid"]
+        },
+        "meal": {
+          "type": "string",
+          "description": "Meal type if known",
+          "enum": ["veg", "non-veg"]
+        },
+        "attemptedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the blocked attempt"
+        },
+        "originalServedAt": {
+          "type": "string",
+          "description": "ISO time string of when the student was originally served",
+          "maxLength": 64
+        }
+      },
+      "required": ["id", "name", "phone", "reason", "attemptedAt"]
+    },
+    "EventSettings": {
+      "title": "EventSettings",
+      "description": "Shared event configuration for the staff PIN and success message shown to staff and students.",
+      "type": "object",
+      "properties": {
+        "successMessage": {
+          "type": "string",
+          "description": "Greeting shown on staff popup and sent live to the student QR page when scanned",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "pin": {
+          "type": "string",
+          "description": "Staff counter PIN (4-6 digits)",
+          "minLength": 4,
+          "maxLength": 6,
+          "pattern": "^[0-9]{4,6}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last settings update"
+        }
+      },
+      "required": ["successMessage", "pin", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/tokens/{phone}": {
+      "schema": { "$ref": "#/entities/FoodToken" },
+      "description": "One food token per 10-digit phone number. Created active, transitions once to expired on staff scan."
+    },
+    "/participants/{phone}": {
+      "schema": { "$ref": "#/entities/AllowedParticipant" },
+      "description": "Allowed graduating students list managed by staff."
+    },
+    "/blockedScans/{scanId}": {
+      "schema": { "$ref": "#/entities/BlockedScan" },
+      "description": "Blocked repeat scans, unlisted attempts, and invalid QR logs."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/EventSettings" },
+      "description": "Shared graduation day event settings document (settings/event)."
+    }
+  }
+}

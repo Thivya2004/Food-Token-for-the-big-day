@@ -1,0 +1,6 @@
+{
+  "name": "Magic Bus Graduation Day",
+  "description": "Manage food tokens on Magic Bus Graduation Day. Students generate QR meal tokens and staff scan them at the counter.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
